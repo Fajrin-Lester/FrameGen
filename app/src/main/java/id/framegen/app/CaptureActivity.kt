@@ -9,8 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 
 /**
- * Activity transparan: meminta izin tangkap layar (pilih "Satu aplikasi" lalu pilih game),
- * kemudian menjalankan FrameGenService untuk paket target.
+ * Activity transparan: meminta izin tangkap layar (pilih "Satu aplikasi" lalu pilih target),
+ * kemudian menjalankan FrameGenService untuk aplikasi target yang tersimpan.
  */
 class CaptureActivity : ComponentActivity() {
 
@@ -45,14 +45,16 @@ class CaptureActivity : ComponentActivity() {
         }
         if (FrameGenService.running) { finish(); return }
 
-        target = intent.getStringExtra("pkg") ?: FgAccessibilityService.lastExternalPackage
+        target = Prefs.target(this)
         launchTarget = intent.getBooleanExtra("launch", false)
-
         val pkg = target
-        if (pkg == null || !Prefs.profile(this, pkg).enabled) {
-            Toast.makeText(
-                this, "Aplikasi di depan belum diaktifkan di daftar Framegen", Toast.LENGTH_LONG
-            ).show()
+        if (pkg == null) {
+            Toast.makeText(this, "Pilih aplikasi target di Framegen dulu", Toast.LENGTH_LONG).show()
+            finish(); return
+        }
+        // Lewat tile: pastikan aplikasi target memang sedang di depan.
+        if (!launchTarget && FgAccessibilityService.lastExternalPackage != pkg) {
+            Toast.makeText(this, "Buka aplikasi target dulu, lalu ketuk tile Framegen", Toast.LENGTH_LONG).show()
             finish(); return
         }
         Toast.makeText(this, "Pilih \"Satu aplikasi\", lalu pilih aplikasi targetnya", Toast.LENGTH_LONG).show()

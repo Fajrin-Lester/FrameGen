@@ -19,11 +19,11 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.view.SurfaceHolder
-import kotlin.math.max
 
 /**
- * Foreground service pemilik MediaProjection + mesin GL.
- * Overlay hanya ditampilkan ketika aplikasi target berada di depan.
+ * Foreground service pemilik MediaProjection + mesin GL untuk SATU aplikasi target.
+ * Ukuran tangkapan selalu mengikuti ukuran layar saat overlay tampil (resolusi penuh);
+ * pengecilan (skala) dilakukan di dalam pipeline GL.
  */
 class FrameGenService : Service() {
 
@@ -39,9 +39,12 @@ class FrameGenService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var engine: FrameGenEngine? = null
     private var target: String? = null
-    private var scale = 0.75f
     private var factor = 2
     private var dpi = 320
+    private var capW = 0
+    private var capH = 0
+    private var contentW = 0
+    private var contentH = 0
     private var overlayShown = false
     private var lastFg: String? = null
     private var lastText = ""
@@ -49,7 +52,11 @@ class FrameGenService : Service() {
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() { main.post { stopSelf() } }
         override fun onCapturedContentResize(width: Int, height: Int) {
-            main.post { resizeCapture(width, height) }
+            main.post {
+                contentW = width
+                contentH = height
+                Log.i(TAG, "Ukuran konten tangkapan: ${width}x$height")
+            }
         }
     }
 
@@ -57,21 +64,27 @@ class FrameGenService : Service() {
         override fun surfaceCreated(holder: SurfaceHolder) {}
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
             engine?.setOutput(holder.surface, w, h)
+            // Overlay menutupi layar penuh => ukuran layar saat ini = ukuran game.
+            applyCaptureSize(w, h)
         }
         override fun surfaceDestroyed(holder: SurfaceHolder) {
             engine?.clearOutput()
         }
     }
 
-    /** Tiap detik: baca statistik, tampilkan di overlay dan notifikasi (untuk diagnosis). */
+    /** Tiap detik: statistik ke overlay dan notifikasi (untuk diagnosis). */
     private val ticker = object : Runnable {
         override fun run() {
             val e = engine ?: return
+            val hz = getSystemService(DisplayManager::class.java)
+                .getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f
+            e.setRefreshRate(hz)
             val (s, o) = e.takeStats()
             val text = when {
                 !overlayShown -> "Menunggu target di depan. Terdeteksi: ${lastFg ?: "-"}"
                 s == 0 -> "Tidak ada frame dari tangkapan. Pilih game di dialog \"Satu aplikasi\" (bukan layar penuh)."
-                else -> "Sumber $s fps -> output $o fps (${factor}x)"
+                else -> "Sumber $s fps -> output $o fps (${factor}x, efektif ${e.effFactor}x, layar ${hz.toInt()} Hz)" +
+                    " | tangkap ${capW}x$capH | konten ${contentW}x$contentH"
             }
             Log.i(TAG, text)
             FgAccessibilityService.instance?.setHud(text)
@@ -103,21 +116,20 @@ class FrameGenService : Service() {
         startForeground(1, buildNotification(pkg, "Memulai..."), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         running = true
         target = pkg
+        factor = Prefs.factor(this)
+        val scale = Prefs.scale(this)
 
-        val profile = Prefs.profile(this, pkg)
-        scale = profile.scale
-        factor = profile.factor
-
+        // Ukuran awal = layar saat ini; akan dikoreksi saat overlay tampil.
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
         getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(dm)
         dpi = dm.densityDpi
-        val sw = scaled(dm.widthPixels)
-        val sh = scaled(dm.heightPixels)
+        capW = dm.widthPixels and 1.inv()
+        capH = dm.heightPixels and 1.inv()
 
-        val eng = FrameGenEngine(profile.factor)
+        val eng = FrameGenEngine(factor, scale)
         engine = eng
-        val input = eng.start(sw, sh)
+        val input = eng.start(capW, capH)
 
         val proj = try {
             getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
@@ -129,10 +141,10 @@ class FrameGenService : Service() {
         projection = proj
         proj.registerCallback(projectionCallback, main)
         virtualDisplay = proj.createVirtualDisplay(
-            "framegen", sw, sh, dpi,
+            "framegen", capW, capH, dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, input, null, null
         )
-        Log.i(TAG, "Sesi dimulai: target=$pkg ${sw}x$sh faktor=${profile.factor}")
+        Log.i(TAG, "Sesi dimulai: target=$pkg ${capW}x$capH faktor=$factor skala=$scale")
 
         FgAccessibilityService.listener = { p -> main.post { onForeground(p) } }
         onForeground(FgAccessibilityService.lastExternalPackage)
@@ -140,14 +152,15 @@ class FrameGenService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun scaled(v: Int): Int = max(2, (v * scale).toInt() and 1.inv())
-
-    private fun resizeCapture(width: Int, height: Int) {
-        if (width <= 0 || height <= 0) return
-        val sw = scaled(width)
-        val sh = scaled(height)
-        engine?.setSourceSize(sw, sh)
-        virtualDisplay?.resize(sw, sh, dpi)
+    private fun applyCaptureSize(w: Int, h: Int) {
+        val cw = w and 1.inv()
+        val ch = h and 1.inv()
+        if (cw < 2 || ch < 2 || (cw == capW && ch == capH)) return
+        capW = cw
+        capH = ch
+        engine?.setSourceSize(cw, ch)
+        virtualDisplay?.resize(cw, ch, dpi)
+        Log.i(TAG, "Ukuran tangkapan disesuaikan ke layar: ${cw}x$ch")
     }
 
     private fun onForeground(pkg: String?) {

@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * frame interpolasi (factor-1 buah per frame asli) -> ditampilkan ke Surface overlay,
  * dipacu per-vsync lewat Choreographer.
  */
-class FrameGenEngine(private val factor: Int) {
+class FrameGenEngine(private val factor: Int, private val procScale: Float) {
 
     private class Target(val tex: Int, val fbo: Int, val w: Int, val h: Int)
     private class Pending(val atNs: Long, val t: Float)
@@ -79,6 +79,13 @@ class FrameGenEngine(private val factor: Int) {
     }
 
     @Volatile private var active = true
+
+    @Volatile private var refreshHz = 60f
+    /** Faktor yang benar-benar dipakai (dibatasi refresh rate layar). */
+    @Volatile var effFactor = 1
+        private set
+
+    fun setRefreshRate(hz: Float) { if (hz > 1f) refreshHz = hz }
 
     private val statSrc = AtomicInteger()
     private val statOut = AtomicInteger()
@@ -258,11 +265,14 @@ class FrameGenEngine(private val factor: Int) {
 
     private fun ensureTargets() {
         val r0 = rgb[0]
-        if (r0 != null && r0.w == srcW && r0.h == srcH) return
+        // Tangkapan selalu resolusi penuh; target pemrosesan diperkecil sesuai skala.
+        val tw = maxOf(16, (srcW * procScale).toInt() and 1.inv())
+        val th = maxOf(16, (srcH * procScale).toInt() and 1.inv())
+        if (r0 != null && r0.w == tw && r0.h == th) return
         freeTargets()
-        for (i in 0..1) rgb[i] = makeTarget(srcW, srcH, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_LINEAR)
-        val lw = (srcW + 3) / 4
-        val lh = (srcH + 3) / 4
+        for (i in 0..1) rgb[i] = makeTarget(tw, th, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_LINEAR)
+        val lw = (tw + 3) / 4
+        val lh = (th + 3) / 4
         for (i in 0..1) luma[i] = makeTarget(lw, lh, GLES30.GL_R8, GLES30.GL_RED, GLES30.GL_NEAREST)
         mv = makeTarget((lw + 3) / 4, (lh + 3) / 4, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_LINEAR)
         frames = 0
@@ -361,11 +371,15 @@ class FrameGenEngine(private val factor: Int) {
 
         // 4) Jadwalkan penayangan: interp(1/N) ... interp((N-1)/N), lalu frame asli
         queue.clear()
-        if (frames >= 2 && factor > 1 && gap in 1L..MAX_GAP_NS) {
-            for (k in 1 until factor) {
-                queue.add(Pending(now + (k - 1) * intervalNs / factor, k.toFloat() / factor))
+        // Jangan membuat frame lebih banyak daripada yang bisa ditampilkan layar.
+        val srcHz = 1e9f / intervalNs
+        val eff = minOf(factor, maxOf(1, (refreshHz / srcHz + 0.25f).toInt()))
+        effFactor = eff
+        if (frames >= 2 && eff > 1 && gap in 1L..MAX_GAP_NS) {
+            for (k in 1 until eff) {
+                queue.add(Pending(now + (k - 1) * intervalNs / eff, k.toFloat() / eff))
             }
-            queue.add(Pending(now + (factor - 1) * intervalNs / factor, 1f))
+            queue.add(Pending(now + (eff - 1) * intervalNs / eff, 1f))
         } else {
             queue.add(Pending(now, 1f))
         }

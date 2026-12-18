@@ -10,7 +10,7 @@ OpenGL ES 3.0, lalu menampilkannya di overlay yang tembus sentuhan.
 
 ## Pemakaian
 1. Buka app, aktifkan **layanan aksesibilitas** Framegen.
-2. Di daftar, aktifkan aplikasi target, atur faktor (2x/3x/4x) dan skala tangkapan.
+2. Pilih SATU aplikasi target, lalu atur faktor (2x/3x/4x) dan skala pemrosesan.
 3. Buka game, tarik panel Quick Settings, ketuk tile **Framegen** (tambahkan lewat tombol edit).
    Atau ketuk "Mulai sesi & buka aplikasi" di dalam app.
 4. Di dialog izin pilih **Satu aplikasi** lalu pilih game tersebut.

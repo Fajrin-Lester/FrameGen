@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +79,15 @@ private fun loadApps(ctx: Context): List<AppItem> {
 }
 
 @Composable
+fun AppIcon(pkg: String) {
+    val ctx = LocalContext.current
+    val icon = remember(pkg) {
+        runCatching { ctx.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+    }
+    if (icon != null) Image(icon, null, Modifier.size(40.dp))
+}
+
+@Composable
 fun App() {
     val ctx = LocalContext.current
     var accOn by remember { mutableStateOf(FgAccessibilityService.instance != null) }
@@ -95,106 +105,148 @@ fun App() {
     }
 
     val apps = remember { loadApps(ctx) }
+    var target by remember { mutableStateOf(Prefs.target(ctx)) }
+    var factor by remember { mutableStateOf(Prefs.factor(ctx)) }
+    var scale by remember { mutableStateOf(Prefs.scale(ctx)) }
+    var stats by remember { mutableStateOf(Prefs.showStats(ctx)) }
+    var picking by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val shown = remember(query) {
         apps.filter { it.label.contains(query, true) || it.pkg.contains(query, true) }
     }
+    val targetItem = apps.firstOrNull { it.pkg == target }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { Text("Framegen", style = MaterialTheme.typography.headlineMedium) }
-        item { StatusCard(accOn, running) }
+
         item {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Cari aplikasi") }, singleLine = true
-            )
-        }
-        items(shown, key = { it.pkg }) { AppRow(it) }
-    }
-}
-
-@Composable
-fun StatusCard(accOn: Boolean, running: Boolean) {
-    val ctx = LocalContext.current
-    var stats by remember { mutableStateOf(Prefs.showStats(ctx)) }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (accOn) {
-                Text("✓ Layanan aksesibilitas aktif")
-            } else {
-                Text("Layanan aksesibilitas belum aktif. Diperlukan untuk mendeteksi aplikasi di depan dan menampilkan overlay.")
-                Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
-                    Text("Buka pengaturan aksesibilitas")
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (accOn) {
+                        Text("✓ Layanan aksesibilitas aktif")
+                    } else {
+                        Text("Layanan aksesibilitas belum aktif. Diperlukan untuk mendeteksi aplikasi di depan dan menampilkan overlay.")
+                        Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                            Text("Buka pengaturan aksesibilitas")
+                        }
+                    }
+                    Text(
+                        if (running) "Framegen sedang berjalan." else "Framegen tidak berjalan.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Tampilkan statistik di overlay", Modifier.weight(1f))
-                Switch(checked = stats, onCheckedChange = { stats = it; Prefs.setShowStats(ctx, it) })
-            }
-            if (running) {
-                Text("Framegen sedang berjalan.")
-                Button(onClick = {
-                    ctx.startService(Intent(ctx, FrameGenService::class.java).setAction(FrameGenService.ACTION_STOP))
-                }) { Text("Hentikan") }
-            } else {
-                Text(
-                    "Cara pakai: aktifkan aplikasi target di bawah, buka gamenya, tarik panel Quick Settings " +
-                        "lalu ketuk tile \"Framegen\" (tambahkan lewat tombol edit panel). Pada dialog izin, " +
-                        "pilih \"Satu aplikasi\" dan pilih gamenya.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
         }
-    }
-}
 
-@Composable
-fun AppRow(app: AppItem) {
-    val ctx = LocalContext.current
-    var p by remember(app.pkg) { mutableStateOf(Prefs.profile(ctx, app.pkg)) }
-    fun update(n: Profile) { p = n; Prefs.save(ctx, app.pkg, n) }
-    val icon = remember(app.pkg) {
-        runCatching { ctx.packageManager.getApplicationIcon(app.pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-    }
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (icon != null) Image(icon, null, Modifier.size(40.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(app.label, style = MaterialTheme.typography.titleMedium)
-                    Text(app.pkg, style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = p.enabled, onCheckedChange = { update(p.copy(enabled = it)) })
-            }
-            if (p.enabled) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Faktor")
-                    listOf(2, 3, 4).forEach { f ->
-                        FilterChip(selected = p.factor == f, onClick = { update(p.copy(factor = f)) }, label = { Text("${f}x") })
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Aplikasi target", style = MaterialTheme.typography.titleMedium)
+                    val t = target
+                    if (t == null) {
+                        Text("Belum dipilih.")
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AppIcon(t)
+                            Column {
+                                Text(targetItem?.label ?: t, style = MaterialTheme.typography.titleSmall)
+                                Text(t, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    Button(onClick = { picking = !picking }) {
+                        Text(if (picking) "Tutup daftar" else if (t == null) "Pilih aplikasi target" else "Ganti target")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Skala")
-                    listOf(0.5f, 0.75f, 1f).forEach { s ->
-                        FilterChip(
-                            selected = p.scale == s,
-                            onClick = { update(p.copy(scale = s)) },
-                            label = { Text("${(s * 100).toInt()}%") }
+            }
+        }
+
+        if (picking) {
+            item {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Cari aplikasi") }, singleLine = true
+                )
+            }
+            items(shown, key = { it.pkg }) { app ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            Prefs.setTarget(ctx, app.pkg)
+                            target = app.pkg
+                            picking = false
+                        }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AppIcon(app.pkg)
+                    Column {
+                        Text(app.label, style = MaterialTheme.typography.titleSmall)
+                        Text(app.pkg, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pengaturan", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Faktor")
+                        listOf(2, 3, 4).forEach { f ->
+                            FilterChip(
+                                selected = factor == f,
+                                onClick = { factor = f; Prefs.setFactor(ctx, f) },
+                                label = { Text("${f}x") }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Skala")
+                        listOf(0.5f, 0.75f, 1f).forEach { s ->
+                            FilterChip(
+                                selected = scale == s,
+                                onClick = { scale = s; Prefs.setScale(ctx, s) },
+                                label = { Text("${(s * 100).toInt()}%") }
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Tampilkan statistik di overlay", Modifier.weight(1f))
+                        Switch(checked = stats, onCheckedChange = { stats = it; Prefs.setShowStats(ctx, it) })
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (running) {
+                        Button(onClick = {
+                            ctx.startService(Intent(ctx, FrameGenService::class.java).setAction(FrameGenService.ACTION_STOP))
+                        }) { Text("Hentikan") }
+                    } else {
+                        Button(
+                            enabled = accOn && target != null,
+                            onClick = {
+                                ctx.startActivity(Intent(ctx, CaptureActivity::class.java).putExtra("launch", true))
+                            }
+                        ) { Text("Mulai sesi & buka aplikasi") }
+                        Text(
+                            "Atau buka aplikasi target sendiri, tarik panel Quick Settings, lalu ketuk tile \"Framegen\" " +
+                                "(tambahkan lewat tombol edit panel). Pada dialog izin pilih \"Satu aplikasi\" lalu aplikasi targetnya.",
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
-                Button(onClick = {
-                    ctx.startActivity(
-                        Intent(ctx, CaptureActivity::class.java)
-                            .putExtra("pkg", app.pkg)
-                            .putExtra("launch", true)
-                    )
-                }) { Text("Mulai sesi & buka aplikasi") }
             }
         }
     }
