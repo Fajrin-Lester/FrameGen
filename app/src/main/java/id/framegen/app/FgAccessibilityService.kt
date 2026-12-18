@@ -1,14 +1,18 @@
 package id.framegen.app
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.TextView
 
 /**
  * Dua tugas:
@@ -25,7 +29,8 @@ class FgAccessibilityService : AccessibilityService() {
         @Volatile var listener: ((String?) -> Unit)? = null
     }
 
-    private var overlay: SurfaceView? = null
+    private var root: FrameLayout? = null
+    private var hud: TextView? = null
     private var overlayChangedAt = 0L
     private val imePackages = HashSet<String>()
 
@@ -44,8 +49,13 @@ class FgAccessibilityService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val p = event.packageName?.toString() ?: return
         if (p == "com.android.systemui" || p in imePackages) return
-        // Abaikan event yang kemungkinan berasal dari overlay kita sendiri.
-        if (p == packageName && SystemClock.uptimeMillis() - overlayChangedAt < 600) return
+        if (p == packageName) {
+            // Hanya MainActivity yang dianggap "pindah ke aplikasi lain".
+            // Activity lain milik kita (dialog izin) dan overlay sendiri diabaikan.
+            val cls = event.className?.toString() ?: ""
+            if (!cls.endsWith("MainActivity")) return
+            if (SystemClock.uptimeMillis() - overlayChangedAt < 600) return
+        }
         currentPackage = p
         if (p != packageName) lastExternalPackage = p
         listener?.invoke(p)
@@ -59,12 +69,38 @@ class FgAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    fun showOverlay(callback: SurfaceHolder.Callback) {
-        if (overlay != null) return
+    fun showOverlay(callback: SurfaceHolder.Callback, showHud: Boolean) {
+        if (root != null) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+
         val sv = SurfaceView(this)
-        sv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         sv.holder.addCallback(callback)
+
+        val fl = FrameLayout(this)
+        fl.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        fl.addView(
+            sv,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        if (showHud) {
+            val tv = TextView(this).apply {
+                text = "Framegen: menunggu frame..."
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(0x99000000.toInt())
+                setPadding(16, 6, 16, 6)
+            }
+            fl.addView(
+                tv,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                ).apply { bottomMargin = 12 }
+            )
+            hud = tv
+        }
+
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -78,17 +114,22 @@ class FgAccessibilityService : AccessibilityService() {
         )
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         overlayChangedAt = SystemClock.uptimeMillis()
-        wm.addView(sv, lp)
-        overlay = sv
+        wm.addView(fl, lp)
+        root = fl
+    }
+
+    fun setHud(text: String) {
+        hud?.text = text
     }
 
     fun hideOverlay() {
-        val sv = overlay ?: return
+        val r = root ?: return
         overlayChangedAt = SystemClock.uptimeMillis()
         try {
-            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(sv)
+            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(r)
         } catch (_: Exception) {
         }
-        overlay = null
+        root = null
+        hud = null
     }
 }

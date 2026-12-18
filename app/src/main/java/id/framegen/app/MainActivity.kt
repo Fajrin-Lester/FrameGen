@@ -120,6 +120,7 @@ fun App() {
 @Composable
 fun StatusCard(accOn: Boolean, running: Boolean) {
     val ctx = LocalContext.current
+    var stats by remember { mutableStateOf(Prefs.showStats(ctx)) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (accOn) {
@@ -129,6 +130,10 @@ fun StatusCard(accOn: Boolean, running: Boolean) {
                 Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
                     Text("Buka pengaturan aksesibilitas")
                 }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Tampilkan statistik di overlay", Modifier.weight(1f))
+                Switch(checked = stats, onCheckedChange = { stats = it; Prefs.setShowStats(ctx, it) })
             }
             if (running) {
                 Text("Framegen sedang berjalan.")

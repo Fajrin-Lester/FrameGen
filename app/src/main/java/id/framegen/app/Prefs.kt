@@ -21,6 +21,12 @@ object Prefs {
         )
     }
 
+    fun showStats(c: Context): Boolean = sp(c).getBoolean("stats", true)
+
+    fun setShowStats(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean("stats", v).apply()
+    }
+
     fun save(c: Context, pkg: String, p: Profile) {
         sp(c).edit()
             .putBoolean("en:$pkg", p.enabled)

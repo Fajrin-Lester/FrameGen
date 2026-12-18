@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.Display
 import android.view.SurfaceHolder
 import kotlin.math.max
@@ -29,6 +30,7 @@ class FrameGenService : Service() {
     companion object {
         const val ACTION_START = "id.framegen.app.START"
         const val ACTION_STOP = "id.framegen.app.STOP"
+        private const val TAG = "FrameGen"
         @Volatile var running = false
     }
 
@@ -38,8 +40,11 @@ class FrameGenService : Service() {
     private var engine: FrameGenEngine? = null
     private var target: String? = null
     private var scale = 0.75f
+    private var factor = 2
     private var dpi = 320
     private var overlayShown = false
+    private var lastFg: String? = null
+    private var lastText = ""
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() { main.post { stopSelf() } }
@@ -55,6 +60,26 @@ class FrameGenService : Service() {
         }
         override fun surfaceDestroyed(holder: SurfaceHolder) {
             engine?.clearOutput()
+        }
+    }
+
+    /** Tiap detik: baca statistik, tampilkan di overlay dan notifikasi (untuk diagnosis). */
+    private val ticker = object : Runnable {
+        override fun run() {
+            val e = engine ?: return
+            val (s, o) = e.takeStats()
+            val text = when {
+                !overlayShown -> "Menunggu target di depan. Terdeteksi: ${lastFg ?: "-"}"
+                s == 0 -> "Tidak ada frame dari tangkapan. Pilih game di dialog \"Satu aplikasi\" (bukan layar penuh)."
+                else -> "Sumber $s fps -> output $o fps (${factor}x)"
+            }
+            Log.i(TAG, text)
+            FgAccessibilityService.instance?.setHud(text)
+            if (text != lastText) {
+                lastText = text
+                updateNotification(text)
+            }
+            main.postDelayed(this, 1000)
         }
     }
 
@@ -75,12 +100,13 @@ class FrameGenService : Service() {
             return START_NOT_STICKY
         }
 
-        startForeground(1, buildNotification(pkg), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        startForeground(1, buildNotification(pkg, "Memulai..."), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         running = true
         target = pkg
 
         val profile = Prefs.profile(this, pkg)
         scale = profile.scale
+        factor = profile.factor
 
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -96,6 +122,7 @@ class FrameGenService : Service() {
         val proj = try {
             getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
         } catch (e: Exception) {
+            Log.e(TAG, "getMediaProjection gagal", e)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -105,9 +132,11 @@ class FrameGenService : Service() {
             "framegen", sw, sh, dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, input, null, null
         )
+        Log.i(TAG, "Sesi dimulai: target=$pkg ${sw}x$sh faktor=${profile.factor}")
 
         FgAccessibilityService.listener = { p -> main.post { onForeground(p) } }
         onForeground(FgAccessibilityService.lastExternalPackage)
+        main.postDelayed(ticker, 1000)
         return START_NOT_STICKY
     }
 
@@ -122,12 +151,13 @@ class FrameGenService : Service() {
     }
 
     private fun onForeground(pkg: String?) {
+        lastFg = pkg
         val acc = FgAccessibilityService.instance ?: return
         val want = pkg != null && pkg == target
         if (want && !overlayShown) {
             overlayShown = true
             engine?.setActive(true)
-            acc.showOverlay(holderCallback)
+            acc.showOverlay(holderCallback, Prefs.showStats(this))
         } else if (!want && overlayShown) {
             overlayShown = false
             engine?.setActive(false)
@@ -135,7 +165,12 @@ class FrameGenService : Service() {
         }
     }
 
-    private fun buildNotification(pkg: String): Notification {
+    private fun updateNotification(text: String) {
+        getSystemService(NotificationManager::class.java)
+            .notify(1, buildNotification(target ?: "", text))
+    }
+
+    private fun buildNotification(pkg: String, text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel("framegen", "Framegen", NotificationManager.IMPORTANCE_LOW)
@@ -147,8 +182,9 @@ class FrameGenService : Service() {
         )
         return Notification.Builder(this, "framegen")
             .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle("Framegen aktif")
-            .setContentText("Target: $pkg")
+            .setContentTitle("Framegen: $pkg")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(true)
             .addAction(
                 Notification.Action.Builder(
@@ -160,6 +196,7 @@ class FrameGenService : Service() {
 
     override fun onDestroy() {
         running = false
+        main.removeCallbacks(ticker)
         FgAccessibilityService.listener = null
         FgAccessibilityService.instance?.hideOverlay()
         overlayShown = false

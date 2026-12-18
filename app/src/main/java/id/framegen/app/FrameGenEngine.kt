@@ -16,6 +16,7 @@ import android.view.Choreographer
 import android.view.Surface
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Mesin frame generation (OpenGL ES 3.0).
@@ -78,6 +79,12 @@ class FrameGenEngine(private val factor: Int) {
     }
 
     @Volatile private var active = true
+
+    private val statSrc = AtomicInteger()
+    private val statOut = AtomicInteger()
+
+    /** (frame sumber, frame output) sejak pemanggilan terakhir; dipakai untuk HUD diagnosis. */
+    fun takeStats(): Pair<Int, Int> = Pair(statSrc.getAndSet(0), statOut.getAndSet(0))
 
     // ---------------------------------------------------------------- API publik
 
@@ -304,6 +311,7 @@ class FrameGenEngine(private val factor: Int) {
         val ts = s.timestamp
         if (ts == lastTs) return
         lastTs = ts
+        statSrc.incrementAndGet()
         if (!active || window == EGL14.EGL_NO_SURFACE || srcW == 0) return
 
         s.getTransformMatrix(stMatrix)
@@ -407,5 +415,6 @@ class FrameGenEngine(private val factor: Int) {
         }
         quad()
         EGL14.eglSwapBuffers(display, window)
+        statOut.incrementAndGet()
     }
 }
