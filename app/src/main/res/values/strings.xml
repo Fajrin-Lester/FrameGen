@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Framegen</string>
+    <string name="tile_label">Framegen</string>
+    <string name="acc_desc">Dipakai untuk mengetahui aplikasi yang sedang berada di depan dan untuk menampilkan lapisan frame generation. Tidak membaca isi layar maupun teks.</string>
+</resources>
