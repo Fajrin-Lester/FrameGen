@@ -107,6 +107,30 @@ class FrameGenEngine(private val factor: Int, private val procScale: Float) {
         return inputSurface!!
     }
 
+    private val oldSurfaces = ArrayList<Surface>()
+
+    /**
+     * Mengubah ukuran penyangga masukan dan mengembalikan Surface baru.
+     * Surface ini harus dipasang ulang ke VirtualDisplay (setSurface) agar ukuran buffer benar-benar berubah.
+     */
+    fun resizeInput(w: Int, h: Int): Surface? {
+        val latch = CountDownLatch(1)
+        var result: Surface? = null
+        handler.post {
+            srcW = w; srcH = h
+            val s = st
+            if (s != null) {
+                s.setDefaultBufferSize(w, h)
+                inputSurface?.let { oldSurfaces.add(it) }
+                result = Surface(s)
+                inputSurface = result
+            }
+            latch.countDown()
+        }
+        latch.await(500, TimeUnit.MILLISECONDS)
+        return result
+    }
+
     fun setSourceSize(w: Int, h: Int) {
         handler.post {
             srcW = w; srcH = h
@@ -148,6 +172,7 @@ class FrameGenEngine(private val factor: Int, private val procScale: Float) {
             destroyWindow()
             freeTargets()
             inputSurface?.release()
+            oldSurfaces.forEach { it.release() }
             st?.release()
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             EGL14.eglDestroySurface(display, pbuffer)

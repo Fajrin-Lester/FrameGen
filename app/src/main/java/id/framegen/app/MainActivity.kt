@@ -109,6 +109,7 @@ fun App() {
     var factor by remember { mutableStateOf(Prefs.factor(ctx)) }
     var scale by remember { mutableStateOf(Prefs.scale(ctx)) }
     var stats by remember { mutableStateOf(Prefs.showStats(ctx)) }
+    var landscape by remember { mutableStateOf(Prefs.landscape(ctx)) }
     var picking by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val shown = remember(query) {
@@ -217,6 +218,19 @@ fun App() {
                                 label = { Text("${(s * 100).toInt()}%") }
                             )
                         }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Orientasi")
+                        FilterChip(
+                            selected = landscape,
+                            onClick = { landscape = true; Prefs.setLandscape(ctx, true) },
+                            label = { Text("Landscape") }
+                        )
+                        FilterChip(
+                            selected = !landscape,
+                            onClick = { landscape = false; Prefs.setLandscape(ctx, false) },
+                            label = { Text("Portrait") }
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Tampilkan statistik di overlay", Modifier.weight(1f))

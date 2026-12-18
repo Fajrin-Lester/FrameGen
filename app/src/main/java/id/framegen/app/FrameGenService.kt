@@ -19,6 +19,8 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.view.SurfaceHolder
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Foreground service pemilik MediaProjection + mesin GL untuk SATU aplikasi target.
@@ -124,8 +126,12 @@ class FrameGenService : Service() {
         @Suppress("DEPRECATION")
         getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(dm)
         dpi = dm.densityDpi
-        capW = dm.widthPixels and 1.inv()
-        capH = dm.heightPixels and 1.inv()
+        // Ukuran HARUS cocok dengan orientasi game sejak awal; mengubahnya belakangan tidak andal.
+        val longE = max(dm.widthPixels, dm.heightPixels)
+        val shortE = min(dm.widthPixels, dm.heightPixels)
+        val landscape = Prefs.landscape(this)
+        capW = (if (landscape) longE else shortE) and 1.inv()
+        capH = (if (landscape) shortE else longE) and 1.inv()
 
         val eng = FrameGenEngine(factor, scale)
         engine = eng
@@ -158,8 +164,9 @@ class FrameGenService : Service() {
         if (cw < 2 || ch < 2 || (cw == capW && ch == capH)) return
         capW = cw
         capH = ch
-        engine?.setSourceSize(cw, ch)
+        val ns = engine?.resizeInput(cw, ch)
         virtualDisplay?.resize(cw, ch, dpi)
+        if (ns != null) virtualDisplay?.setSurface(ns)
         Log.i(TAG, "Ukuran tangkapan disesuaikan ke layar: ${cw}x$ch")
     }
 

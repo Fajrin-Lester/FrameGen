@@ -16,6 +16,10 @@ object Prefs {
     fun scale(c: Context): Float = sp(c).getFloat("scale", 0.75f)
     fun setScale(c: Context, v: Float) = sp(c).edit().putFloat("scale", v).apply()
 
+    /** Orientasi aplikasi target. Ukuran tangkapan harus benar sejak awal (default: landscape). */
+    fun landscape(c: Context): Boolean = sp(c).getBoolean("landscape", true)
+    fun setLandscape(c: Context, v: Boolean) = sp(c).edit().putBoolean("landscape", v).apply()
+
     fun showStats(c: Context): Boolean = sp(c).getBoolean("stats", true)
     fun setShowStats(c: Context, v: Boolean) = sp(c).edit().putBoolean("stats", v).apply()
 }
